@@ -9,7 +9,6 @@ import os
 import select
 import socket
 import socketserver
-import struct
 import sys
 import threading
 
@@ -101,19 +100,19 @@ def authenticate_upstream(
 
 
 def tunnel(client: socket.socket, upstream: socket.socket) -> None:
-    sockets = (client, upstream)
-    while True:
-        readable, _, _ = select.select(sockets, (), ())
+    open_sockets = {client, upstream}
+    while open_sockets:
+        readable, _, _ = select.select(tuple(open_sockets), (), ())
         for source in readable:
             data = source.recv(65536)
+            destination = upstream if source is client else client
             if not data:
-                destination = upstream if source is client else client
+                open_sockets.remove(source)
                 try:
                     destination.shutdown(socket.SHUT_WR)
                 except OSError:
                     pass
-                return
-            destination = upstream if source is client else client
+                continue
             destination.sendall(data)
 
 
@@ -121,6 +120,7 @@ class RelayHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
         client: socket.socket = self.request
         upstream: socket.socket | None = None
+        client.settimeout(15)
         try:
             version, count = read_exact(client, 2)
             methods = read_exact(client, count)
@@ -187,6 +187,27 @@ class RelayHandler(socketserver.BaseRequestHandler):
 class ThreadedServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
     daemon_threads = True
+    max_connections = 48
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self._connection_slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request: socket.socket, client_address: object) -> None:
+        if not self._connection_slots.acquire(blocking=False):
+            request.close()
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._connection_slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: object) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._connection_slots.release()
 
 
 def main() -> None:
