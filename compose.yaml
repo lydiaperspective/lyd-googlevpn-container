@@ -1,0 +1,53 @@
+services:
+  pixel-relay:
+    build:
+      context: ./relay
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    environment:
+      LISTEN_HOST: 0.0.0.0
+      LISTEN_PORT: "1080"
+      UPSTREAM_HOST: ${PIXEL_PROXY_HOST:?Set PIXEL_PROXY_HOST in .env}
+      UPSTREAM_PORT: ${PIXEL_PROXY_PORT:-1080}
+      UPSTREAM_USERNAME: ${PIXEL_PROXY_USERNAME:-}
+      UPSTREAM_PASSWORD: ${PIXEL_PROXY_PASSWORD:-}
+      CLIENT_USERNAME: ${RELAY_USERNAME:?Set RELAY_USERNAME in .env}
+      CLIENT_PASSWORD: ${RELAY_PASSWORD:?Set RELAY_PASSWORD in .env}
+    networks:
+      target_net:
+        ipv4_address: 10.245.88.2
+      uplink: {}
+
+  target:
+    image: ${TARGET_IMAGE:?Set TARGET_IMAGE in .env}
+    restart: unless-stopped
+    depends_on:
+      - pixel-relay
+    environment:
+      ALL_PROXY: socks5h://${RELAY_USERNAME}:${RELAY_PASSWORD}@10.245.88.2:1080
+      all_proxy: socks5h://${RELAY_USERNAME}:${RELAY_PASSWORD}@10.245.88.2:1080
+    # No external DNS: the proxy uses remote DNS (socks5h).
+    # The app must use the proxy; direct lookups and direct internet access fail.
+    dns:
+      - 127.0.0.1
+    networks:
+      - target_net
+
+networks:
+  # Only the target and relay attach here. Podman marks it internal, without
+  # external access. The relay reaches the Pixel through the separate uplink.
+  target_net:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.245.88.0/24
+  # This ordinary network is attached only to the relay.
+  uplink: {}
