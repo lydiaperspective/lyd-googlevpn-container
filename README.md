@@ -60,7 +60,7 @@ podman compose ps
 podman compose down
 ```
 
-The sample `target` service is a template for one application. Keep it on `target_net` only. Do not attach it to another Podman network or use host networking; either would create a route outside the relay.
+The sample `target` service is a template for one application. To route an existing container, bring its image, command, volumes, and other required settings into this Compose project, then keep its service on `target_net` only. Recreate it with this network configuration; do not simply attach an already-running container to this network while leaving its other network attached. Do not use host networking. An additional network can restore a direct route around the relay.
 
 ## Required validation before using real traffic
 
